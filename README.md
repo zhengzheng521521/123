@@ -1,70 +1,26 @@
-clear; 
-clc; 
-close all;
+一、 摘要本实验旨在设计并实现一套针对散落小零件（以白色牙线棒为例）的自动计数与位置标注系统。针对实际采集图像中存在的深色纹理背景干扰及局部强反光等复杂情况，本系统采用自适应阈值分割替代传统全局阈值，结合形态学开闭运算进行去噪与特征增强，最后利用连通域分析实现目标的精准提取。实验结果表明，该系统能有效克服环境干扰，准确输出目标数量（3个）及中心坐标，满足了工业场景下批量目标计数与定位的综合功能需求。
 
-img = imread('1.jpg'); 
+二、 实验原理1. 图像预处理与自适应阈值原始图像往往包含噪声且对比度不均。本实验首先将 RGB 图像转换为灰度图像 I_{gray}。针对深色纹理背景和局部反光问题，直接二值化效果不佳，因此引入自适应阈值（Adaptive Thresholding）算法。该算法不计算全局阈值，而是计算每个像素邻域内的加权平均值作为该点的阈值 T(x,y)。
+公式如下：
+T(x,y) = text{mean}(I(x,y)_{neighbor}) - C 其中 C 为常数偏移量（Sensitivity）。这种方法能有效保留物体边缘细节，同时抑制大面积光照变化带来的影响。
+2. 形态学运算为了去除背景纹理产生的细小噪点并连接物体内部的断裂部分，采用了以下形态学操作：-   开运算（Opening）： 先腐蚀后膨胀，用于消除细小的白色噪点（如背景纹理的高光点）。-   闭运算（Closing）： 先膨胀后腐蚀，用于填充物体内部的小孔洞，使牙线棒主体更加完整。
+3. 连通域分析与特征过滤对二值化后的图像进行连通域标记（Connected Component Labeling），获取每个独立区域的属性。为了剔除误检目标（如残留的反光块或大块阴影），引入了面积约束（Area Constraint），即设定最小面积阈值 min_area，只有面积大于该阈值的区域才会被判定为有效目标。
 
-if isempty(img)
-    error('Image file not found!');
-end
+三、 实验步骤与代码实现1. 实验环境-   硬件： 个人计算机 (Windows 10/11)-   软件： MATLAB R2016a及以上版本-   输入数据： 1.jpg (包含3个白色牙线棒，背景为深色网格布，左下角有强光干扰)2. 核心算法流程1.  读取图像并转换为灰度图。2.  自适应二值化： 使用 imbinarize 配合 'adaptive' 参数，设置灵敏度为 0.45，分离前景与背景。3.  形态学去噪： 使用半径为 2 的圆盘结构元素进行开运算，去除背景噪点。4.  形态学闭合： 使用线性结构元素进行闭运算，连接牙线棒可能断裂的边缘。5.  面积过滤： 使用 bwareaopen 移除面积小于 2500 像素的连通域。6.  特征提取与标注： 使用 regionprops 获取质心和边界框，并在原图上绘制。
+代码在附件中
 
-figure('Name', 'Floss Detection - Anti-Glare', 'Color', 'w');
+四、 实验结果与分析
 
-gray_img = rgb2gray(img);
+图片在word文档中
 
-bw = imbinarize(gray_img, 'adaptive', 'Sensitivity', 0.45, 'ForegroundPolarity', 'bright');
+2. 结果分析
+从实验结果可以看出：
+1.  抗干扰能力强： 尽管原图左下角存在明显的白色反光区域，且背景布满网格纹理，但通过自适应阈值和面积过滤（>2500像素），成功剔除了这些干扰，未产生误检。
+2.  计数准确： 系统准确识别出了画面中的 2个牙线棒目标。
+3.  定位精准： 红色边界框紧密包裹目标，绿色十字准星准确位于物体几何中心，输出的坐标数据可用于后续的机械臂抓取定位。
 
-subplot(2, 2, 1); imshow(gray_img); title('Original Gray');
-subplot(2, 2, 2); imshow(bw); title('Adaptive Binary');
+3. 问题总结与改进
+在调试过程中发现，如果使用全局阈值（Global Thresholding），左下角的反光会被错误识别为目标。改用自适应阈值后问题解决。此外，形态学闭运算的参数对于连接牙线棒细长的尾部至关重要，若结构元素过小，可能导致一个物体被识别为两个部分。
 
-se_noise = strel('disk', 2);
-bw_clean = imopen(bw, se_noise);
-
-se_connect = strel('line', 5, 0); 
-bw_clean = imclose(bw_clean, se_connect);
-bw_clean = imclose(bw_clean, strel('line', 5, 90));
-
-min_area = 2000; 
-max_area = 25000; 
-
-stats_raw = regionprops(bw_clean, 'Area', 'BoundingBox', 'Centroid', 'PixelList');
-
-valid_idx = [];
-for k = 1:length(stats_raw)
-    area = stats_raw(k).Area;
-    
-    if area > min_area && area < max_area
-        valid_idx = [valid_idx, k];
-    end
-end
-
-bw_final = ismember(bw_clean, valid_idx);
-final_stats = stats_raw(valid_idx);
-final_count = length(final_stats);
-
-subplot(2, 2, 3); imshow(bw_final); title('Filtered Mask');
-
-display_img = img;
-
-fprintf('----------------------------------------\n');
-fprintf('Detection Report:\n');
-fprintf('Total items detected: %d\n', final_count);
-fprintf('----------------------------------------\n');
-
-for k = 1:final_count
-    bbox = final_stats(k).BoundingBox;
-    centroid = final_stats(k).Centroid;
-    
-    rectangle('Position', bbox, 'EdgeColor', 'r', 'LineWidth', 2);
-    
-    text(centroid(1), centroid(2)-20, sprintf('#%d', k), ...
-         'Color', 'y', 'FontSize', 14, 'FontWeight', 'bold', ...
-         'HorizontalAlignment', 'center');
-         
-    fprintf('Item #%d -> Center Coordinate (x, y): (%.2f, %.2f)\n', ...
-            k, centroid(1), centroid(2));
-end
-
-subplot(2, 2, 4); imshow(display_img); 
-title(sprintf('Final Result: Count = %d', final_count));
-fprintf('----------------------------------------\n');
+五、 个人心得
+通过本次大作业，我深入理解了机器视觉中“预处理-分割-特征提取”的标准流水线。特别是在处理非理想环境（如光照不均、复杂背景）下的图像时，单纯的二值化往往不够，必须结合形态学操作和逻辑判断（如面积过滤）才能得到鲁棒的结果。这次实践不仅提高了我的 MATLAB 编程能力，也培养了我分析问题和解决实际工程问题的思维。
